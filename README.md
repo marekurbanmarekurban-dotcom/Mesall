@@ -27,7 +27,7 @@ neoficiální „bridge“, které porušují podmínky Mety a hrozí za ně zab
 
 1. Nainstalujte [Android Studio](https://developer.android.com/studio), otevřete tuto složku a nechte doběhnout Gradle.
 2. Připojte telefon (USB ladění) a klikněte na ▶ Run.
-3. Nebo: po nahrání na GitHub sestaví workflow `Build APK` hotový `.apk` ke stažení (záložka Actions → Artifacts).
+3. Nebo bez Android Studia: každá změna v `main` se automaticky sestaví a nejnovější `MESAL.apk` je v [Releases](../../releases/latest).
 
 ### Nastavení Gmailu (jednorázově, ~5 minut)
 
@@ -39,7 +39,7 @@ Google vyžaduje, aby aplikace měla svého OAuth klienta:
    Přidejte scope `https://www.googleapis.com/auth/gmail.readonly`.
 4. *Credentials → Create credentials → OAuth client ID → Android*:
    - package name: `cz.mesal.app`
-   - SHA‑1: v Android Studiu `./gradlew signingReport` (řádek SHA1 u varianty `debug`).
+   - SHA‑1: `D5:91:36:09:08:5C:35:4E:6D:F3:F7:6C:02:9A:63:1F:3B:AD:18:DF` (pevný klíč `app/debug.keystore`, platí i pro APK z Releases)
 5. Hotovo, v aplikaci v záložce **Zdroje** klepněte na **Připojit Gmail**.
 
 V režimu *Testing* aplikace funguje pro vás (a až 100 testovacích uživatelů) bez schvalování od Googlu.
