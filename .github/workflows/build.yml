@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -12,7 +14,17 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: chmod +x gradlew && ./gradlew assembleDebug --stacktrace
+      - run: cp app/build/outputs/apk/debug/app-debug.apk MESAL.apk
       - uses: actions/upload-artifact@v4
         with:
           name: mesal-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: MESAL.apk
+      # Nejnovější APK ke stažení z telefonu: Releases → latest → MESAL.apk
+      - if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: MESAL (nejnovější verze)
+          body: "Automaticky sestaveno z commitu ${{ github.sha }}. Stáhněte MESAL.apk a otevřete ho v telefonu."
+          files: MESAL.apk
+          make_latest: true
