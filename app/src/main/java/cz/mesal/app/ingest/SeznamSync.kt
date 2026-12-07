@@ -69,8 +69,9 @@ class SeznamSync(private val repo: Repository) {
                 todo.forEachIndexed { index, msg ->
                     onProgress(index + 1, todo.size)
                     val from = msg.from?.firstOrNull()?.let { pair(it) } ?: return@forEachIndexed
-                    val to = (msg.getRecipients(javax.mail.Message.RecipientType.TO).orEmpty() +
-                        msg.getRecipients(javax.mail.Message.RecipientType.CC).orEmpty()).mapNotNull { pair(it) }
+                    val to = listOf(javax.mail.Message.RecipientType.TO, javax.mail.Message.RecipientType.CC)
+                        .flatMap { type -> msg.getRecipients(type)?.toList() ?: emptyList<Address>() }
+                        .mapNotNull { pair(it) }
                     val texts = mutableListOf<String>()
                     val attachments = mutableListOf<MailAttachment>()
                     walk(msg, texts, attachments)
