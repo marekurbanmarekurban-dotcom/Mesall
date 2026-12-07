@@ -86,4 +86,18 @@ interface MesalDao {
         """
     )
     fun messagesOf(personId: Long): Flow<List<Message>>
+
+    // --- přílohy ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAttachment(a: Attachment): Long
+
+    @Query(
+        """
+        SELECT a.* FROM attachment a
+        JOIN message m ON m.sourceKey = a.messageKey
+        JOIN identity i ON i.id = m.identityId
+        WHERE i.personId = :personId
+        """
+    )
+    fun attachmentsOf(personId: Long): Flow<List<Attachment>>
 }

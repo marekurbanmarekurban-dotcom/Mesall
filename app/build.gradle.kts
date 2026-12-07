@@ -13,8 +13,8 @@ android {
         applicationId = "cz.mesal.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -43,6 +43,11 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        resources {
+            excludes += setOf("META-INF/NOTICE.md", "META-INF/LICENSE.md", "META-INF/NOTICE.txt", "META-INF/LICENSE.txt")
+        }
+    }
 }
 
 dependencies {
@@ -59,6 +64,15 @@ dependencies {
     implementation("androidx.room:room-runtime:2.7.0")
     implementation("androidx.room:room-ktx:2.7.0")
     ksp("androidx.room:room-compiler:2.7.0")
+
+    // Přílohy: náhledy fotek a videí, přístup ke složce s exportem
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-video:2.7.0")
+    implementation("androidx.documentfile:documentfile:1.0.1")
+
+    // Seznam e-mail (IMAP)
+    implementation("com.sun.mail:android-mail:1.6.7")
+    implementation("com.sun.mail:android-activation:1.6.7")
 
     // Google přihlášení + oprávnění ke čtení Gmailu
     implementation("com.google.android.gms:play-services-auth:21.3.0")

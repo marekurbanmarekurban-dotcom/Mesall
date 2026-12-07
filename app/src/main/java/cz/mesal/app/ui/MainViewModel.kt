@@ -11,6 +11,10 @@ import cz.mesal.app.ingest.ChatImport
 import cz.mesal.app.ingest.ContactsImporter
 import cz.mesal.app.ingest.GmailSync
 import cz.mesal.app.ingest.ImportPreview
+import cz.mesal.app.ingest.OutlookSync
+import cz.mesal.app.ingest.SeznamSync
+import cz.mesal.app.OAuthRedirect
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -48,6 +52,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val unassigned = dao.unassigned().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun messagesOf(personId: Long) = dao.messagesOf(personId)
+    fun attachmentsOf(personId: Long) = dao.attachmentsOf(personId)
+
+    val outlook = OutlookSync(repo)
+    private val seznam = SeznamSync(repo)
+
+    init {
+        // Návrat z přihlášení Microsoft → vyměnit kód za token a stáhnout poštu.
+        viewModelScope.launch {
+            OAuthRedirect.pending.filterNotNull().collect { uri ->
+                OAuthRedirect.pending.value = null
+                work("Přihlašuji Outlook…") {
+                    outlook.handleRedirect(uri)
+                    syncOutlookNow()
+                }
+            }
+        }
+    }
     fun identitiesOf(personId: Long) = dao.identitiesOf(personId)
     suspend fun person(id: Long) = dao.person(id)
     suspend fun allPersons(): List<Person> = dao.allPersons()
@@ -91,8 +112,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         "Načteno ${p.messageCount} zpráv z ${p.chats.size} chatů. Vyberte, které jméno jste vy."
     }
 
-    fun loadMeta(uris: List<Uri>, channel: Channel) = work("Čtu export ${channel.label}…") {
-        val p = ChatImport.readMetaJson(getApplication(), uris, channel)
+    private suspend fun syncOutlookNow(): String {
+        val r = outlook.sync { i, n -> _busy.value = "Stahuji Outlook… $i / $n" }
+        return "Outlook (${r.account}): zpracováno ${r.fetched} e-mailů, ${r.saved} nových zpráv."
+    }
+
+    fun syncOutlook() = work("Stahuji Outlook…") { syncOutlookNow() }
+
+    fun connectSeznam(email: String, password: String) = work("Připojuji Seznam…") {
+        val r = seznam.connectAndSync(email, password) { i, n -> _busy.value = "Stahuji Seznam… $i / $n" }
+        "Seznam (${r.account}): zpracováno ${r.fetched} e-mailů, ${r.saved} nových zpráv."
+    }
+
+    fun syncSeznam() = work("Stahuji Seznam…") {
+        val r = seznam.sync { i, n -> _busy.value = "Stahuji Seznam… $i / $n" }
+        "Seznam (${r.account}): zpracováno ${r.fetched} e-mailů, ${r.saved} nových zpráv."
+    }
+
+    fun loadMeta(tree: Uri, channel: Channel) = work("Čtu export ${channel.label}…") {
+        val p = ChatImport.readMetaFolder(getApplication(), tree, channel)
         _pendingImport.value = p
         "Načteno ${p.messageCount} zpráv z ${p.chats.size} konverzací. Vyberte, které jméno jste vy."
     }

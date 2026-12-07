@@ -8,10 +8,15 @@ pod jednu osobu. Všechna data zůstávají jen v telefonu (lokální databáze)
 | Zdroj | Jak | Co umí |
 |---|---|---|
 | Kontakty | oprávnění ke kontaktům v telefonu | vytvoří osoby i s e-maily a čísly |
-| Gmail | oficiální Gmail API, jen čtení | předmět + úryvek e-mailů za 90 dní, doručené i odeslané |
+| Gmail | oficiální Gmail API, jen čtení | e-maily za 90 dní i s přílohami, doručené i odeslané |
+| Outlook / Hotmail | Microsoft Graph (Mail.Read), jen čtení | e-maily za 90 dní i s přílohami |
+| Seznam e-mail | IMAP (imap.seznam.cz) | e-maily za 90 dní i s přílohami (doručené + odeslané) |
 | WhatsApp, Messenger, Instagram – nové zprávy | čtení notifikací (Android) | příchozí zprávy od chvíle zapnutí |
-| WhatsApp – historie | export chatu (.txt / .zip) | celá historie jednoho chatu |
-| Messenger, Instagram – historie | „Stáhnout vaše informace“ v JSON | celá historie (bez end‑to‑end šifrovaných chatů, pokud je Meta do exportu nedá) |
+| WhatsApp – historie | export chatu „S médii“ (.zip) | celá historie jednoho chatu i s fotkami a videi |
+| Messenger, Instagram – historie | „Stáhnout vaše informace“ v JSON, vybrat rozbalenou složku | celá historie i s fotkami (bez end‑to‑end šifrovaných chatů, pokud je Meta do exportu nedá) |
+
+Přílohy do 5 MB se ukládají do telefonu, větší jsou vidět jen jako název („jen v původní schránce“).
+Z notifikací se ukládá náhled fotky, pokud ho aplikace do notifikace dá (typicky WhatsApp).
 
 Meta nemá oficiální API pro čtení soukromých zpráv osobních účtů, proto aplikace nepoužívá
 neoficiální „bridge“, které porušují podmínky Mety a hrozí za ně zablokování účtu.
@@ -44,6 +49,20 @@ Google vyžaduje, aby aplikace měla svého OAuth klienta:
 
 V režimu *Testing* aplikace funguje pro vás (a až 100 testovacích uživatelů) bez schvalování od Googlu.
 Kdyby se aplikace měla vydat veřejně, scope `gmail.readonly` vyžaduje bezpečnostní audit Googlu.
+
+### Nastavení Outlooku (jednorázově, ~5 minut)
+
+1. [portal.azure.com](https://portal.azure.com/) → **App registrations** → **New registration**
+   (přihlásit se jde i osobním účtem Microsoft / Hotmail).
+2. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
+3. Redirect URI: platforma **Public client/native (mobile & desktop)**, hodnota `cz.mesal.app://auth`.
+4. Po vytvoření zkopírujte **Application (client) ID** a vložte ho v aplikaci do Zdroje → Outlook.
+5. *API permissions*: mělo by tam být `User.Read`; přidejte **Microsoft Graph → Delegated → Mail.Read**.
+
+### Seznam e-mail
+
+Stačí e-mail a heslo. Pokud máte zapnuté dvoufázové ověření, vytvořte si v nastavení účtu Seznam
+**heslo pro aplikace** a použijte to. Heslo se v telefonu ukládá šifrovaně (Android Keystore).
 
 ### Notifikace
 

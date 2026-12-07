@@ -159,7 +159,7 @@ fun PeopleScreen(vm: MainViewModel) {
                         Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (p.lastText != null) Row(verticalAlignment = Alignment.CenterVertically) {
                             p.lastChannel?.let { ChannelChip(it); Spacer(Modifier.width(6.dp)) }
-                            Text(p.lastText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = Color.Gray)
+                            Text(p.lastText.ifBlank { "Příloha" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = Color.Gray)
                         }
                     }
                     p.lastTimestamp?.let { Text(formatTime(it), style = MaterialTheme.typography.bodySmall, color = Color.Gray) }
@@ -178,6 +178,8 @@ fun PersonScreen(vm: MainViewModel, personId: Long) {
     val person by produceState<cz.mesal.app.data.Person?>(null, personId) { value = vm.person(personId) }
     val messages by remember(personId) { vm.messagesOf(personId) }.collectAsState(emptyList())
     val identities by remember(personId) { vm.identitiesOf(personId) }.collectAsState(emptyList())
+    val attachments by remember(personId) { vm.attachmentsOf(personId) }.collectAsState(emptyList())
+    val attachmentsByKey = attachments.groupBy { it.messageKey }
     var filter by remember { mutableStateOf<Channel?>(null) }
     var showAccounts by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -218,9 +220,10 @@ fun PersonScreen(vm: MainViewModel, personId: Long) {
                             m.conversation?.let { Text("  $it", style = MaterialTheme.typography.labelSmall, color = Color.Gray) }
                         }
                         m.subject?.takeIf { it.isNotBlank() }?.let { Text(it, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp)) }
-                        Text(m.text, Modifier.padding(top = 4.dp))
+                        attachmentsByKey[m.sourceKey]?.let { AttachmentList(it) }
+                        if (m.text.isNotBlank()) Text(m.text, Modifier.padding(top = 4.dp))
                         Text(
-                            formatDateTime(m.timestamp) + (idsById[m.identityId]?.let { if (it.channel == Channel.GMAIL) " · ${it.display}" else "" } ?: ""),
+                            formatDateTime(m.timestamp) + (idsById[m.identityId]?.let { if (it.channel in setOf(Channel.GMAIL, Channel.OUTLOOK, Channel.SEZNAM)) " · ${it.display}" else "" } ?: ""),
                             style = MaterialTheme.typography.labelSmall, color = Color.Gray, modifier = Modifier.padding(top = 4.dp),
                         )
                     }

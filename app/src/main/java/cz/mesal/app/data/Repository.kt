@@ -11,6 +11,24 @@ class Repository(context: Context) {
     private val db = MesalDatabase.get(context)
     val dao = db.dao()
     private val prefs = context.getSharedPreferences("mesal", Context.MODE_PRIVATE)
+    val secrets = SecretStore(context)
+    val appContext: Context = context.applicationContext
+
+    var outlookClientId: String
+        get() = prefs.getString("outlook_client_id", "") ?: ""
+        set(v) = prefs.edit().putString("outlook_client_id", v.trim()).apply()
+
+    var outlookAccount: String?
+        get() = prefs.getString("outlook_account", null)
+        set(v) = prefs.edit().putString("outlook_account", v).apply()
+
+    var seznamEmail: String
+        get() = prefs.getString("seznam_email", "") ?: ""
+        set(v) = prefs.edit().putString("seznam_email", v.trim()).apply()
+
+    var seznamConnected: Boolean
+        get() = prefs.getBoolean("seznam_ok", false)
+        set(v) = prefs.edit().putBoolean("seznam_ok", v).apply()
 
     var myName: String
         get() = prefs.getString("my_name", "") ?: ""
@@ -45,6 +63,11 @@ class Repository(context: Context) {
         val k = Keys.name(display)
         val hits = dao.allPersons().filter { Keys.name(it.name) == k }
         return hits.singleOrNull()?.id
+    }
+
+    /** Přílohy k již uložené zprávě (podle sourceKey). */
+    suspend fun addAttachments(messageKey: String, items: List<Attachment>) {
+        for (a in items) dao.insertAttachment(a.copy(id = 0, messageKey = messageKey))
     }
 
     /** Uloží zprávu od / pro osobu identifikovanou jménem (WhatsApp, Messenger, Instagram). */

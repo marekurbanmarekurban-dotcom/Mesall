@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -85,9 +86,12 @@ fun SourcesScreen(vm: MainViewModel) {
         if (uris.isNotEmpty()) vm.loadWhatsApp(uris)
     }
     var metaChannel by remember { mutableStateOf(Channel.MESSENGER) }
-    val metaFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) vm.loadMeta(uris, metaChannel)
+    val metaFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) vm.loadMeta(tree, metaChannel)
     }
+    var outlookClientId by remember { mutableStateOf(vm.repo.outlookClientId) }
+    var seznamEmail by remember { mutableStateOf(vm.repo.seznamEmail) }
+    var seznamPassword by remember { mutableStateOf("") }
 
     var myName by remember { mutableStateOf(vm.repo.myName) }
 
@@ -114,8 +118,42 @@ fun SourcesScreen(vm: MainViewModel) {
         }
 
         Section(
-            "3. Nové zprávy z WhatsAppu, Messengeru a Instagramu",
-            "Aplikace čte notifikace těchto aplikací a ukládá příchozí zprávy. Funguje jen pro zprávy přijaté od zapnutí, " +
+            "3. Outlook / Hotmail",
+            "Přihlášení účtem Microsoft, e-maily za 90 dní, jen čtení. Poprvé vložte Client ID z Azure (návod v README). " +
+                (vm.repo.outlookAccount?.let { "Připojeno: $it." } ?: "Zatím nepřipojeno."),
+        ) {
+            if (vm.repo.outlookAccount == null) OutlinedTextField(
+                outlookClientId, { outlookClientId = it; vm.repo.outlookClientId = it }, singleLine = true,
+                label = { Text("Client ID z Azure") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+            Button({
+                if (vm.outlook.isConnected()) vm.syncOutlook()
+                else try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, vm.outlook.loginUrl()))
+                } catch (e: Exception) { vm.say(e.message ?: "Chyba") }
+            }) { Text(if (vm.outlook.isConnected()) "Synchronizovat znovu" else "Připojit Outlook") }
+        }
+
+        Section(
+            "4. Seznam e-mail",
+            "Máte-li dvoufázové ověření, použijte heslo pro aplikace z nastavení Seznamu. Heslo zůstává šifrované v telefonu.",
+        ) {
+            if (!vm.repo.seznamConnected) {
+                OutlinedTextField(seznamEmail, { seznamEmail = it }, singleLine = true, label = { Text("E-mail") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    seznamPassword, { seznamPassword = it }, singleLine = true, label = { Text("Heslo pro aplikace") },
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+                Button({ vm.connectSeznam(seznamEmail, seznamPassword) }, enabled = seznamEmail.isNotBlank() && seznamPassword.isNotBlank()) { Text("Připojit Seznam") }
+            } else {
+                Text("Připojeno: ${vm.repo.seznamEmail}", Modifier.padding(bottom = 8.dp))
+                Button({ vm.syncSeznam() }) { Text("Synchronizovat znovu") }
+            }
+        }
+
+        Section(
+            "5. Nové zprávy z WhatsAppu, Messengeru a Instagramu",
+            "Aplikace čte notifikace těchto aplikací a ukládá příchozí zprávy (u WhatsAppu i náhled fotky). Funguje jen pro zprávy přijaté od zapnutí, " +
                 "a jen když se notifikace zobrazí (konverzace nesmí být ztlumená). Stav: " +
                 if (notifEnabled) "zapnuto ✅" else "vypnuto",
         ) {
@@ -124,17 +162,17 @@ fun SourcesScreen(vm: MainViewModel) {
             }
         }
 
-        Section("4. Historie z WhatsAppu", "Ve WhatsAppu otevřete chat → ⋮ → Více → Exportovat chat → Bez médií a uložte soubor. Pak ho (nebo více najednou) vyberte tady.") {
+        Section("6. Historie z WhatsAppu", "Ve WhatsAppu otevřete chat → ⋮ → Více → Exportovat chat → S médii a uložte .zip. Pak ho (nebo více najednou) vyberte tady. Fotky a videa se zobrazí v časové ose.") {
             Button({ whatsappFiles.launch(arrayOf("text/plain", "application/zip", "application/octet-stream")) }) { Text("Vybrat export (.txt / .zip)") }
         }
 
         Section(
-            "5. Historie z Messengeru a Instagramu",
+            "7. Historie z Messengeru a Instagramu",
             "Ve Facebooku / Instagramu: Centrum účtů → Vaše informace a oprávnění → Stáhnout vaše informace → Zprávy, formát JSON. " +
-                "Po stažení rozbalte archiv a vyberte soubory message_1.json ze složek messages/inbox/…",
+                "Po stažení archiv rozbalte a vyberte celou rozbalenou složku, aby se načetly i fotky.",
         ) {
-            Button({ metaChannel = Channel.MESSENGER; metaFiles.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) { Text("Vybrat Messenger JSON") }
-            OutlinedButton({ metaChannel = Channel.INSTAGRAM; metaFiles.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, Modifier.padding(top = 6.dp)) { Text("Vybrat Instagram JSON") }
+            Button({ metaChannel = Channel.MESSENGER; metaFolder.launch(null) }) { Text("Vybrat složku Messenger") }
+            OutlinedButton({ metaChannel = Channel.INSTAGRAM; metaFolder.launch(null) }, Modifier.padding(top = 6.dp)) { Text("Vybrat složku Instagram") }
         }
 
         Text(

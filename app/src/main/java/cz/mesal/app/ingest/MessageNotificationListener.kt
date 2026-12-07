@@ -1,6 +1,11 @@
 package cz.mesal.app.ingest
 
 import android.app.Notification
+import android.graphics.Bitmap
+import android.net.Uri
+import cz.mesal.app.data.Attachment
+import cz.mesal.app.data.MediaFiles
+import java.io.ByteArrayOutputStream
 import android.os.Bundle
 import android.os.Parcelable
 import android.service.notification.NotificationListenerService
@@ -41,22 +46,24 @@ class MessageNotificationListener : NotificationListenerService() {
         val parsed = parse(n) ?: return
         scope.launch {
             for (m in parsed) {
-                if (m.text.isBlank()) continue
+                if (m.text.isBlank() && m.image == null && m.picture == null) continue
                 val outgoing = m.sender == null || repo.isMe(m.sender)
                 val contact = when {
                     !outgoing -> m.sender!!
                     m.conversation != null && !m.isGroup -> m.conversation
                     else -> continue // vlastní zpráva ve skupině – nevíme, komu patří
                 }
-                repo.addNamedMessage(
+                val key = "notif:${channel.name}:${contact.lowercase()}:${m.timestamp}:${m.text.hashCode()}"
+                val isNew = repo.addNamedMessage(
                     channel = channel,
                     contactName = contact,
                     outgoing = outgoing,
                     text = m.text,
                     timestamp = m.timestamp,
                     conversation = if (m.isGroup) m.conversation else null,
-                    sourceKey = "notif:${channel.name}:${contact.lowercase()}:${m.timestamp}:${m.text.hashCode()}",
+                    sourceKey = key,
                 )
+                if (isNew) saveImage(key, m)
             }
         }
     }
@@ -67,7 +74,27 @@ class MessageNotificationListener : NotificationListenerService() {
         val timestamp: Long,
         val conversation: String?,
         val isGroup: Boolean,
+        /** Náhled obrázku, pokud ho aplikace do notifikace přiložila (typicky WhatsApp). */
+        val image: Uri? = null,
+        val imageMime: String? = null,
+        val picture: Bitmap? = null,
     )
+
+    /** Zkopíruje náhled fotky z notifikace do aplikace. Když to zdrojová aplikace nedovolí, zpráva zůstane bez fotky. */
+    private suspend fun saveImage(key: String, m: Parsed) {
+        val name = "notif_${m.timestamp}.jpg"
+        val path = runCatching {
+            when {
+                m.image != null -> contentResolver.openInputStream(m.image)!!.use { MediaFiles.save(this, "notif", name, it) }
+                m.picture != null -> ByteArrayOutputStream().use { out ->
+                    m.picture.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    MediaFiles.save(this, "notif", name, out.toByteArray())
+                }
+                else -> null
+            }
+        }.getOrNull() ?: return
+        repo.addAttachments(key, listOf(Attachment(messageKey = key, kind = cz.mesal.app.data.AttachmentKind.IMAGE, name = name, mime = m.imageMime ?: "image/jpeg", size = java.io.File(path).length(), uri = path)))
+    }
 
     private fun parse(n: Notification): List<Parsed>? {
         val extras = n.extras ?: return null
@@ -81,10 +108,14 @@ class MessageNotificationListener : NotificationListenerService() {
         if (!raw.isNullOrEmpty()) {
             return raw.mapNotNull { p ->
                 val b = p as? Bundle ?: return@mapNotNull null
-                val text = b.getCharSequence("text")?.toString() ?: return@mapNotNull null
+                val text = b.getCharSequence("text")?.toString() ?: ""
                 val time = b.getLong("time", System.currentTimeMillis())
+                val mime = b.getString("type")
+                @Suppress("DEPRECATION")
+                val uri = (b.get("uri") as? Uri)?.takeIf { mime?.startsWith("image/") == true }
+                if (text.isBlank() && uri == null) return@mapNotNull null
                 // sender == null znamená zprávu, kterou jste odeslali vy (odpověď z notifikace apod.)
-                Parsed(senderName(b), text, time, conversationTitle, isGroup)
+                Parsed(senderName(b), text, time, conversationTitle, isGroup, uri, mime)
             }
         }
 
@@ -99,7 +130,9 @@ class MessageNotificationListener : NotificationListenerService() {
             " @ " in title -> title.substringBefore(" @ ") to title.substringAfter(" @ ")
             else -> title to null
         }
-        return listOf(Parsed(sender, text, n.`when`.takeIf { it > 0 } ?: System.currentTimeMillis(), group, group != null))
+        @Suppress("DEPRECATION")
+        val picture = extras.get(Notification.EXTRA_PICTURE) as? Bitmap
+        return listOf(Parsed(sender, text, n.`when`.takeIf { it > 0 } ?: System.currentTimeMillis(), group, group != null, picture = picture))
     }
 
     private fun senderName(b: Bundle): String? {

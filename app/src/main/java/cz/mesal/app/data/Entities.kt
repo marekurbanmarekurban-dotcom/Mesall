@@ -6,6 +6,8 @@ import androidx.room.PrimaryKey
 
 enum class Channel(val label: String) {
     GMAIL("Gmail"),
+    OUTLOOK("Outlook"),
+    SEZNAM("Seznam"),
     WHATSAPP("WhatsApp"),
     MESSENGER("Messenger"),
     INSTAGRAM("Instagram"),
@@ -54,6 +56,27 @@ data class Message(
     val timestamp: Long,
     /** Jedinečný klíč ze zdroje, aby se stejná zpráva neuložila dvakrát. */
     val sourceKey: String,
+)
+
+enum class AttachmentKind { IMAGE, VIDEO, AUDIO, FILE }
+
+/**
+ * Příloha zprávy (fotka, video, hlasovka, soubor). Vazba na zprávu přes její sourceKey.
+ * uri = cesta k souboru v aplikaci ("/data/…") nebo content:// odkaz do exportu;
+ * null = příloha byla příliš velká, existuje jen v původní schránce.
+ */
+@Entity(
+    tableName = "attachment",
+    indices = [Index("messageKey"), Index(value = ["messageKey", "name"], unique = true)],
+)
+data class Attachment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val messageKey: String,
+    val kind: AttachmentKind,
+    val name: String,
+    val mime: String?,
+    val size: Long,
+    val uri: String?,
 )
 
 data class PersonSummary(

@@ -3,16 +3,28 @@ package cz.mesal.app.ingest
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import cz.mesal.app.data.Attachment
 import cz.mesal.app.data.Channel
 import cz.mesal.app.data.Keys
+import cz.mesal.app.data.MediaFiles
 import cz.mesal.app.data.Repository
+import java.io.File
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.Calendar
 import java.util.zip.ZipInputStream
 
-data class ParsedMessage(val sender: String, val text: String, val timestamp: Long)
+/** Médium ze zálohy: uri = soubor v aplikaci nebo content:// odkaz do vybrané složky. */
+data class ParsedMedia(val name: String, val uri: String, val size: Long = 0)
+
+data class ParsedMessage(
+    val sender: String,
+    val text: String,
+    val timestamp: Long,
+    val media: List<ParsedMedia> = emptyList(),
+)
 data class ParsedChat(val title: String, val messages: List<ParsedMessage>) {
     val senders: Set<String> get() = messages.mapTo(linkedSetOf()) { it.sender }
 }
@@ -41,27 +53,51 @@ object ChatImport {
 
     // ------------------------------------------------------------------ WhatsApp (.txt / .zip)
 
-    /** Načte export chatu z WhatsAppu („Exportovat chat“ → bez médií nebo s médii jako .zip). */
+    /**
+     * Načte export chatu z WhatsAppu („Exportovat chat“). Varianta „S médii“ je .zip,
+     * ze kterého se fotky, videa a hlasovky uloží do aplikace a připojí ke zprávám.
+     */
     fun readWhatsApp(context: Context, uris: List<Uri>): ImportPreview {
         val chats = uris.map { uri ->
             val name = fileName(context, uri)
+            val media = mutableMapOf<String, ParsedMedia>()
+            val sub = "whatsapp/" + Keys.name(name).hashCode().toUInt().toString(16)
             val lines = context.contentResolver.openInputStream(uri)!!.use { input ->
                 if (name.endsWith(".zip", ignoreCase = true)) {
                     val zip = ZipInputStream(input)
-                    var entry = zip.nextEntry
                     var result: List<String> = emptyList()
+                    var entry = zip.nextEntry
                     while (entry != null) {
-                        if (entry.name.endsWith(".txt", ignoreCase = true)) {
-                            result = BufferedReader(InputStreamReader(zip, Charsets.UTF_8)).readLines(); break
+                        val entryName = entry.name.substringAfterLast('/')
+                        if (entry.isDirectory) { /* nic */ }
+                        else if (entryName.endsWith(".txt", ignoreCase = true) && result.isEmpty()) {
+                            result = BufferedReader(InputStreamReader(zip, Charsets.UTF_8)).readLines()
+                        } else {
+                            val path = MediaFiles.save(context, sub, entryName, zip)
+                            media[entryName] = ParsedMedia(entryName, path, File(path).length())
                         }
                         entry = zip.nextEntry
                     }
                     result
                 } else BufferedReader(InputStreamReader(input, Charsets.UTF_8)).readLines()
             }
-            ParsedChat(chatTitleFromFile(name), parseWhatsAppLines(lines))
+            ParsedChat(chatTitleFromFile(name), attachWhatsAppMedia(parseWhatsAppLines(lines), media))
         }
         return ImportPreview(Channel.WHATSAPP, chats)
+    }
+
+    // „IMG-20251205-WA0003.jpg (soubor přiložen)“, „<attached: 00000012-PHOTO-….jpg>“
+    private val WA_MEDIA = Regex(
+        """^\u200E?(?:<(?:attached|příloha|Příloha|přiloženo): )?([\w\-. ]+\.[A-Za-z0-9]{2,5})>?(?:\s*\((?:file attached|soubor přiložen|soubor je přiložen|přiložený soubor)\))?\s*(?:\n|$)"""
+    )
+
+    private fun attachWhatsAppMedia(messages: List<ParsedMessage>, media: Map<String, ParsedMedia>): List<ParsedMessage> {
+        if (media.isEmpty()) return messages
+        return messages.map { m ->
+            val match = WA_MEDIA.find(m.text) ?: return@map m
+            val file = media[match.groupValues[1].trim()] ?: return@map m
+            m.copy(text = m.text.removeRange(match.range).trim(), media = listOf(file))
+        }
     }
 
     private fun chatTitleFromFile(name: String): String =
@@ -121,32 +157,84 @@ object ChatImport {
 
     // ------------------------------------------------------------------ Messenger / Instagram (JSON z „Stáhnout vaše údaje“)
 
-    fun readMetaJson(context: Context, uris: List<Uri>, channel: Channel): ImportPreview {
-        val byThread = linkedMapOf<String, MutableList<ParsedMessage>>()
-        val titles = mutableMapOf<String, String>()
-        for (uri in uris) {
-            val json = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
-            val root = JSONObject(json)
-            val title = fixMeta(root.optString("title", fileName(context, uri)))
-            val msgs = root.optJSONArray("messages") ?: continue
-            val list = byThread.getOrPut(root.optString("thread_path", title)) { mutableListOf() }
-            for (i in 0 until msgs.length()) {
-                val o = msgs.getJSONObject(i)
-                val sender = fixMeta(o.optString("sender_name", ""))
-                val text = when {
-                    o.has("content") -> fixMeta(o.getString("content"))
-                    o.has("photos") -> "[fotka]"
-                    o.has("videos") -> "[video]"
-                    o.has("audio_files") -> "[hlasová zpráva]"
-                    o.has("share") -> "[sdílený odkaz]"
-                    o.has("sticker") -> "[nálepka]"
-                    else -> continue
-                }
-                if (sender.isNotEmpty()) list += ParsedMessage(sender, text, o.optLong("timestamp_ms"))
-            }
-            titles[root.optString("thread_path", title)] = title
+    /**
+     * Načte rozbalený export „Stáhnout vaše informace“ (formát JSON) z Facebooku nebo Instagramu.
+     * Stačí vybrat kořenovou složku exportu; aplikace sama najde konverzace i jejich fotky a videa.
+     */
+    fun readMetaFolder(context: Context, tree: Uri, channel: Channel): ImportPreview {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return ImportPreview(channel, byThread.map { (k, v) -> ParsedChat(titles[k] ?: k, v.sortedBy { it.timestamp }) })
+        val root = DocumentFile.fromTreeUri(context, tree) ?: error("Složku nelze otevřít")
+        val threadDirs = mutableListOf<DocumentFile>()
+        findThreadDirs(root, 0, threadDirs)
+        if (threadDirs.isEmpty()) error("Ve složce nejsou žádné konverzace (messages/inbox). Vyberte rozbalený export ve formátu JSON.")
+
+        val chats = threadDirs.mapNotNull { dir ->
+            val files = dir.listFiles()
+            val media = mutableMapOf<String, ParsedMedia>()
+            files.filter { it.isDirectory }.forEach { sub ->
+                sub.listFiles().filter { it.isFile }.forEach { f ->
+                    val n = f.name ?: return@forEach
+                    media[n] = ParsedMedia(n, f.uri.toString(), f.length())
+                }
+            }
+            val list = mutableListOf<ParsedMessage>()
+            var title = dir.name ?: "chat"
+            files.filter { it.isFile && (it.name ?: "").matches(Regex("message_\\d+\\.json")) }.forEach { f ->
+                val json = context.contentResolver.openInputStream(f.uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                val r = parseMetaJson(json, media)
+                title = r.first
+                list += r.second
+            }
+            if (list.isEmpty()) null else ParsedChat(title, list.sortedBy { it.timestamp })
+        }
+        return ImportPreview(channel, chats)
+    }
+
+    private fun findThreadDirs(dir: DocumentFile, depth: Int, out: MutableList<DocumentFile>) {
+        if (depth > 5) return
+        for (child in dir.listFiles()) {
+            if (!child.isDirectory) continue
+            val n = child.name ?: continue
+            if (n in setOf("inbox", "archived_threads", "e2ee_cutover", "message_requests", "filtered_threads")) {
+                out += child.listFiles().filter { it.isDirectory }
+            } else if (n !in setOf("photos", "videos", "audio", "files", "gifs", "stickers_used")) {
+                findThreadDirs(child, depth + 1, out)
+            }
+        }
+    }
+
+    private fun parseMetaJson(json: String, media: Map<String, ParsedMedia>): Pair<String, List<ParsedMessage>> {
+        val root = JSONObject(json)
+        val title = fixMeta(root.optString("title", "chat"))
+        val msgs = root.optJSONArray("messages") ?: return title to emptyList()
+        val out = mutableListOf<ParsedMessage>()
+        for (i in 0 until msgs.length()) {
+            val o = msgs.getJSONObject(i)
+            val sender = fixMeta(o.optString("sender_name", ""))
+            if (sender.isEmpty()) continue
+            val attached = mutableListOf<ParsedMedia>()
+            for (key in listOf("photos", "videos", "audio_files", "files", "gifs")) {
+                val arr = o.optJSONArray(key) ?: continue
+                for (j in 0 until arr.length()) {
+                    val u = arr.getJSONObject(j).optString("uri").substringAfterLast('/')
+                    media[u]?.let { attached += it }
+                }
+            }
+            val text = when {
+                o.has("content") -> fixMeta(o.getString("content"))
+                attached.isNotEmpty() -> ""
+                o.has("photos") -> "[fotka]"
+                o.has("videos") -> "[video]"
+                o.has("audio_files") -> "[hlasová zpráva]"
+                o.has("share") -> "[sdílený odkaz]"
+                o.has("sticker") -> "[nálepka]"
+                else -> continue
+            }
+            out += ParsedMessage(sender, text, o.optLong("timestamp_ms"), attached)
+        }
+        return title to out
     }
 
     /** Meta ukládá UTF-8 jako Latin-1 escapované znaky („Ä\u008d“ místo „č“) – tady to opravíme. */
@@ -176,6 +264,7 @@ object ChatImport {
                     !isGroup && partner != null -> partner
                     else -> { skipped++; continue }
                 }
+                val key = "import:${preview.channel.name}:${Keys.name(contact)}:${m.timestamp}:${Keys.name(m.sender)}:${(m.text + m.media.joinToString { it.name }).hashCode()}"
                 val ok = repo.addNamedMessage(
                     channel = preview.channel,
                     contactName = contact,
@@ -183,9 +272,15 @@ object ChatImport {
                     text = m.text,
                     timestamp = m.timestamp,
                     conversation = if (isGroup) chat.title else null,
-                    sourceKey = "import:${preview.channel.name}:${Keys.name(contact)}:${m.timestamp}:${Keys.name(m.sender)}:${m.text.hashCode()}",
+                    sourceKey = key,
                 )
-                if (ok) saved++
+                if (ok) {
+                    saved++
+                    if (m.media.isNotEmpty()) repo.addAttachments(key, m.media.map { md ->
+                        val mime = MediaFiles.mimeOf(md.name)
+                        Attachment(messageKey = key, kind = MediaFiles.kindOf(mime, md.name), name = md.name, mime = mime, size = md.size, uri = md.uri)
+                    })
+                }
             }
         }
         if (me.isNotBlank()) repo.myName = me

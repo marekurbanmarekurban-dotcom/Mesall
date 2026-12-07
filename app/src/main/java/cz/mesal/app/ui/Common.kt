@@ -38,10 +38,12 @@ import java.util.Calendar
 import java.util.Date
 
 fun channelColor(c: Channel): Color = when (c) {
-    Channel.GMAIL -> Color(0xFFD93025)
-    Channel.WHATSAPP -> Color(0xFF25A244)
-    Channel.MESSENGER -> Color(0xFF0A7CFF)
-    Channel.INSTAGRAM -> Color(0xFFC13584)
+    Channel.GMAIL -> Color(0xFFC5221F)
+    Channel.OUTLOOK -> Color(0xFF0F5BA7)
+    Channel.SEZNAM -> Color(0xFFC2410C)
+    Channel.WHATSAPP -> Color(0xFF1E7E34)
+    Channel.MESSENGER -> Color(0xFF0A62D0)
+    Channel.INSTAGRAM -> Color(0xFFA3266F)
     Channel.PHONE -> Color(0xFF6B7280)
 }
 
